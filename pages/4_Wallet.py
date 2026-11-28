@@ -2,12 +2,12 @@
 import streamlit as st
 
 from lib.auth import require_login
-from lib.style import page_header
+from lib.style import date_config, page_header
 from lib.wallet import get_balance, top_up, student_history_table
 
-user = require_login("student")
-
 page_header("My wallet", "Top up and track every ride.")
+
+user = require_login("student")
 
 
 def _do_topup(amount):
@@ -40,6 +40,6 @@ st.button("Add this amount", type="primary", on_click=_do_custom_topup)
 st.markdown("#### My transactions")
 rows = student_history_table(user["user_id"])
 if rows:
-    st.dataframe(rows, hide_index=True)
+    st.dataframe(rows, hide_index=True, column_config=date_config())
 else:
     st.info("No transactions yet. Top up, then scan a driver's QR code to pay.")
