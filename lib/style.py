@@ -1,4 +1,5 @@
 """FareGo look and feel: deep green + amber on a light background."""
+import html
 from pathlib import Path
 
 import streamlit as st
@@ -39,6 +40,18 @@ div[data-testid="stMetric"] {
 .fg-step span { color: #1B2A24; font-weight: 600; display: block; margin-top: 2px; }
 .fg-step small { color: #46594F; }
 
+/* big "payment sent" confirmation the student shows the driver */
+.fg-pay { background: #0B6E4F; color: #FFFFFF; border-radius: 18px; border-bottom: 8px solid #F4B400;
+          padding: 28px 18px; text-align: center; margin: 0.5rem 0 1.2rem 0; }
+.fg-pay-check { width: 72px; height: 72px; line-height: 72px; margin: 0 auto 10px auto; border-radius: 50%;
+                background: #F4B400; color: #0B6E4F; font-size: 2.6rem; font-weight: 800; }
+.fg-pay-title { letter-spacing: 0.12em; font-weight: 700; font-size: 1.1rem; color: #E3F3EA; }
+.fg-pay-amount { font-size: 3.6rem; font-weight: 800; line-height: 1.15; margin: 6px 0 10px 0; }
+.fg-pay-line { font-size: 1.25rem; margin: 2px 0; }
+.fg-pay-receipt { display: inline-block; margin-top: 14px; padding: 6px 18px; background: #FFFFFF;
+                  color: #0B6E4F; border-radius: 999px; font-weight: 800; font-size: 1.2rem; letter-spacing: 0.04em; }
+.fg-pay-note { margin-top: 12px; color: #E3F3EA; font-size: 1rem; }
+
 /* buttons */
 div.stButton > button,
 div[data-testid="stFormSubmitButton"] > button,
@@ -60,6 +73,15 @@ section[data-testid="stSidebar"] { background: #EAF4EE; }
     margin-top: 3rem;
     padding-top: 1rem;
     border-top: 1px solid #D5E6DC;
+}
+
+/* voice alerts play without showing a player bar */
+div[data-testid="stElementContainer"]:has(audio) {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
 }
 
 footer { visibility: hidden; }
@@ -106,6 +128,25 @@ def date_config():
     """Column setting for tables with a Date column: 28 Nov 2026, 02:45 pm.
     Keeps real dates underneath, so clicking the header still sorts correctly."""
     return {"Date": st.column_config.DatetimeColumn("Date", format="DD MMM YYYY, hh:mm a")}
+
+
+def payment_card(amount, driver, bus, when, receipt, balance):
+    """Large, high-contrast proof of payment. Text is escaped because the
+    driver's name comes from sign-up."""
+    esc = html.escape
+    bus_part = f" · Bus {esc(str(bus))}" if bus else ""
+    st.markdown(
+        '<div class="fg-pay">'
+        '<div class="fg-pay-check">✓</div>'
+        '<div class="fg-pay-title">PAYMENT SENT</div>'
+        f'<div class="fg-pay-amount">₦{float(amount):,.0f}</div>'
+        f'<div class="fg-pay-line">To <b>{esc(str(driver))}</b>{bus_part}</div>'
+        f'<div class="fg-pay-line">{esc(str(when))}</div>'
+        f'<div class="fg-pay-receipt">Receipt {esc(str(receipt))}</div>'
+        f'<div class="fg-pay-note">Show this screen to the driver. Balance left: ₦{float(balance):,.0f}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def steps(items):

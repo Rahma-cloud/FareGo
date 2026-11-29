@@ -1,23 +1,45 @@
 import streamlit as st
 
-from lib.auth import current_user, login_form
+from lib.auth import current_user, login_form, user_name
+from lib.db import get_fare, query
 from lib.style import page_header, steps
 from lib.wallet import get_balance, student_summary, driver_summary
 
 st.set_page_config(page_title="FareGo", page_icon="🚌")
 
-# A driver's QR code opens /Pay?driver=CODE. If the student is not signed in yet,
-# remember the code (and that they want to pay) so it survives sign up / log in.
+# A driver's QR code opens https://.../?driver=CODE. If the student is not signed in
+# yet, remember the code (and that they want to pay) so it survives sign up / log in.
 scanned = st.query_params.get("driver")
 if scanned:
-    st.session_state["driver_code"] = str(scanned)
+    scanned = str(scanned)
+    st.session_state["driver_code"] = scanned
     if current_user() is None:
         st.session_state["pending_pay"] = True
+
+
+def scan_card():
+    """Shown to someone who opened a bus QR link before signing in."""
+    code = st.session_state.get("driver_code")
+    if not (code and st.session_state.get("pending_pay")):
+        return
+    rows = query("SELECT user_id, bus_number FROM drivers WHERE qr_code = %s", (code,))
+    if not rows:
+        st.warning("This QR code is not linked to a driver. Please scan the sticker again.")
+        return
+    try:
+        fare = f" Fare: ₦{get_fare():,.0f}."
+    except Exception:
+        fare = ""
+    st.info(
+        f"You are about to pay **{user_name(rows[0]['user_id'])}** (Bus {rows[0]['bus_number']}).{fare} "
+        "Sign in or create an account below, and you will go straight to payment."
+    )
 
 
 def landing():
     """The only page a visitor sees before signing in."""
     page_header("FareGo", "Cashless shuttle rides for students. Instant payments for drivers.")
+    scan_card()
     st.markdown("### What is FareGo?")
     st.write(
         "FareGo lets students pay their shuttle driver from their phone by scanning a QR code. "
@@ -63,6 +85,11 @@ def home():
         ])
     else:
         st.caption("Driver account")
+        if st.session_state.pop("driver_note", False):
+            st.info(
+                "This is the link behind your QR sticker. When a student scans the sticker, "
+                "they land here, sign in, and pay you. You will see and hear it on your dashboard."
+            )
         d = driver_summary(user["driver_id"])
         c1, c2, c3 = st.columns(3)
         c1.metric("Wallet balance", f"₦{get_balance(user['user_id']):,.0f}")
@@ -96,11 +123,17 @@ else:
             st.Page("pages/2_Receipts.py", title="Receipts", icon="🧾", url_path="Receipts"),
             st.Page("pages/3_Insights.py", title="Insights", icon="📊", url_path="Insights"),
         ])
-        # Came from a QR scan before signing in: go straight to paying.
-        if st.session_state.pop("pending_pay", False):
+        # Came from a QR scan: go straight to paying (once per scanned code).
+        go_pay = st.session_state.pop("pending_pay", False)
+        if scanned and st.session_state.get("scan_handled") != scanned:
+            st.session_state["scan_handled"] = scanned
+            go_pay = True
+        if go_pay:
             st.switch_page(pay_page)
     else:
         st.session_state.pop("pending_pay", None)
+        if scanned:
+            st.session_state["driver_note"] = True
         nav = st.navigation([
             home_page,
             st.Page("pages/5_Driver.py", title="Driver dashboard", icon="🚌", url_path="Driver"),
