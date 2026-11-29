@@ -6,3 +6,4 @@ pandas
 fpdf2
 opencv-python-headless
 numpy
+gTTS

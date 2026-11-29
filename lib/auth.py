@@ -9,7 +9,7 @@ import secrets
 import bcrypt
 import streamlit as st
 
-from lib.db import get_conn, query
+from lib.db import execute, get_conn, query
 
 
 # ---------- hashing (bcrypt, same as seed.py) ----------
@@ -124,6 +124,53 @@ def create_account(full_name, email, password, pin, role, bus_number=None):
         conn.close()
 
 
+# ---------- forgot password ----------
+def reset_password(email, pin, new_password):
+    """Demo-level reset: the account's 4-digit PIN proves who you are.
+    Returns (True, None) or (False, error message)."""
+    email = (email or "").strip().lower()
+    if len(new_password or "") < 8:
+        return False, "New password must be at least 8 characters."
+    rows = query("SELECT id, pin_hash FROM users WHERE email = %s", (email,))
+    # Same message whether the email or the PIN is wrong, so nobody can use
+    # this form to find out which emails are registered.
+    if not rows or not verify_secret(pin or "", rows[0]["pin_hash"]):
+        return False, "That email and PIN do not match."
+    execute(
+        "UPDATE users SET password_hash = %s WHERE id = %s",
+        (hash_secret(new_password), rows[0]["id"]),
+    )
+    return True, None
+
+
+_MAX_RESET_TRIES = 5
+
+
+def forgot_form():
+    st.caption("Forgot your password? Reset it with the 4-digit PIN you chose when you signed up.")
+    with st.form("forgot_form"):
+        email = st.text_input("Email", key="fp_email")
+        pin = st.text_input("Your 4-digit PIN", type="password", max_chars=4, key="fp_pin")
+        new_pw = st.text_input("New password (at least 8 characters)", type="password", key="fp_pw")
+        confirm = st.text_input("Confirm new password", type="password", key="fp_pw2")
+        submitted = st.form_submit_button("Reset password")
+    if not submitted:
+        return
+    if st.session_state.get("reset_fails", 0) >= _MAX_RESET_TRIES:
+        st.error("Too many wrong attempts. Please try again later.")
+        return
+    if new_pw != confirm:
+        st.error("The two passwords do not match.")
+        return
+    ok, error = reset_password(email, pin, new_pw)
+    if ok:
+        st.session_state["reset_fails"] = 0
+        st.success("Password updated. Open the Log in tab and sign in with your new password.")
+    else:
+        st.session_state["reset_fails"] = st.session_state.get("reset_fails", 0) + 1
+        st.error(error)
+
+
 # ---------- Streamlit helpers ----------
 def signup_form():
     # The role choice sits outside the form so the bus-number box can appear
@@ -154,7 +201,7 @@ def signup_form():
 
 def login_form():
     st.markdown("#### Log in or create an account")
-    tab_login, tab_signup = st.tabs(["Log in", "Sign up"])
+    tab_login, tab_signup, tab_forgot = st.tabs(["Log in", "Sign up", "Forgot password"])
     with tab_login:
         with st.form("login_form"):
             email = st.text_input("Email", key="login_email")
@@ -169,6 +216,8 @@ def login_form():
                 st.error("Wrong email or password.")
     with tab_signup:
         signup_form()
+    with tab_forgot:
+        forgot_form()
 
 
 def _normalize(user):
@@ -182,13 +231,19 @@ def _normalize(user):
     return _build_user(rows[0]) if rows else None
 
 
-def require_login(role=None):
-    """Call at the top of any page. Returns the logged-in user as a dict:
-    {"user_id", "name", "role" ("student" or "driver"), "driver_id"}."""
+def current_user():
+    """The logged-in user (normalised), or None. Shows nothing on screen."""
     user = st.session_state.get("user")
     if user:
         user = _normalize(user)
-        st.session_state["user"] = user  # None here means: show the login form
+        st.session_state["user"] = user
+    return user or None
+
+
+def require_login(role=None):
+    """Call at the top of any page. Returns the logged-in user as a dict:
+    {"user_id", "name", "role" ("student" or "driver"), "driver_id"}."""
+    user = current_user()
     if not user:
         login_form()
         st.stop()
