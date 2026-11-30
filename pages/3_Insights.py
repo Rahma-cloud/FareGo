@@ -1,75 +1,104 @@
+"""Insights: weekly / monthly spending for students, weekly income for drivers."""
+from datetime import date, datetime, timedelta
+
+import pandas as pd
 import streamlit as st
 
 from lib.auth import require_login
+from lib.db import query
+from lib.insights import (
+    busiest_hour,
+    busiest_weekdays,
+    monthly_spending,
+    recent_riders,
+    weekly_income,
+    weekly_spending,
+)
+from lib.insights_ui import (
+    bar_chart,
+    driver_summary_text,
+    earn_card,
+    inject_css,
+    riders_list,
+    student_summary,
+    total_card,
+    words_card,
+)
 from lib.style import page_header
-from lib.db import query   
+from lib.wallet import driver_summary
 
 page_header("Insights", "See where your money goes.", "📊")
 user = require_login()
-
-import altair as alt
-import pandas as pd
-
-from lib.insights import weekly_spending, monthly_spending, weekly_income
+inject_css()
 
 
-def week_label(df):
-    # Data arrives newest-first, so the oldest week gets "Week 1"
-    n = len(df)
-    return pd.Series([f"Week {n - i}" for i in range(n)], index=df.index)
+def weekly_points(rows, value):
+    """Rows come newest-first. Returns ([(label, value)] oldest-first, rides list),
+    always ending with the current week (0 if there were no rides yet)."""
+    monday = date.today() - timedelta(days=date.today().weekday())
+    by_week = {pd.to_datetime(r["week_start"]).date(): r for r in rows}
+    if monday not in by_week:
+        by_week[monday] = {"week_start": monday, "rides": 0, value: 0}
+    weeks = sorted(by_week)[-7:]
+    pts = [(w.strftime("%b %d"), float(by_week[w][value])) for w in weeks]
+    return pts, [int(by_week[w]["rides"]) for w in weeks]
 
-
-def week_date(df):
-    # 2026-11-23 -> "23 Nov 2026" (shown in the tooltip)
-    return pd.to_datetime(df["week_start"]).dt.strftime("%d %b %Y")
-
-
-def month_label(df):
-    # "2026-11" -> "November 2026"
-    return pd.to_datetime(df["month"] + "-01").dt.strftime("%B %Y")
-
-
-def bar(df, label, value, title, extra=None):
-    # Oldest on the left, newest on the right
-    df = df.iloc[::-1]
-    chart = alt.Chart(df).mark_bar().encode(
-        x=alt.X(f"{label}:N", sort=None, title=None),
-        y=alt.Y(f"{value}:Q", title=title),
-        tooltip=[label, value, "rides"] + (extra or []),
-    )
-    st.altair_chart(chart)
-
-
-user = st.session_state.get("user")
-if user is None:
-    st.warning("Log in on the Home page.")
-    st.stop()
-
-st.title("My insights")
 
 if user["role"] == "student":
-    weekly = pd.DataFrame(weekly_spending(user["id"]))
-    monthly = pd.DataFrame(monthly_spending(user["id"]))
-    if weekly.empty:
-        st.info("No rides yet.")
+    view = st.segmented_control("View", ["Weekly", "Monthly"], default="Weekly", label_visibility="collapsed") \
+        if hasattr(st, "segmented_control") else st.radio("View", ["Weekly", "Monthly"], horizontal=True, label_visibility="collapsed")
+    view = view or "Weekly"
+    weekly = weekly_spending(user["id"])
+    if not weekly:
+        st.info("No rides yet. Pay your first shuttle fare and your insights will show up here.")
+        st.stop()
+
+    if view == "Weekly":
+        pts, rides = weekly_points(weekly, "spent")
+        this, prev = pts[-1][1], (pts[-2][1] if len(pts) > 1 else None)
+        # FORECAST (Person C): pass the predicted spend as next_value= to show the hatched "Next" bar
+        chart = bar_chart(pts)
+        st.markdown(total_card(this, f"this week · {rides[-1]} rides", chart), unsafe_allow_html=True)
+        st.markdown(
+            words_card(student_summary(this, prev, rides[-1], busiest_weekdays(user["id"]))),
+            unsafe_allow_html=True,
+        )
     else:
-        weekly["spent"] = weekly["spent"].astype(float)
-        weekly["label"] = week_label(weekly)
-        weekly["starts"] = week_date(weekly)
-        monthly["spent"] = monthly["spent"].astype(float)
-        monthly["label"] = month_label(monthly)
-        st.subheader("Weekly transport spending (₦)")
-        bar(weekly, "label", "spent", "Spent (₦)", extra=["starts"])
-        st.subheader("Monthly transport spending (₦)")
-        bar(monthly, "label", "spent", "Spent (₦)")
+        rows = list(reversed(monthly_spending(user["id"])))
+        pts = [(pd.to_datetime(r["month"] + "-01").strftime("%b"), float(r["spent"])) for r in rows]
+        this, prev = pts[-1][1], (pts[-2][1] if len(pts) > 1 else None)
+        st.markdown(
+            total_card(this, f"in {pts[-1][0]} · {int(rows[-1]['rides'])} rides", bar_chart(pts)),
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            words_card(student_summary(this, prev, rows[-1]["rides"], [], unit="month"), "Your month in plain words"),
+            unsafe_allow_html=True,
+        )
 else:
-    driver = query("SELECT id FROM drivers WHERE user_id = %s", (user["id"],))
-    income = pd.DataFrame(weekly_income(driver[0]["id"])) if driver else pd.DataFrame()
-    if income.empty:
+    driver_id = user["driver_id"]
+    today = driver_summary(driver_id)
+    riders = recent_riders(driver_id, 3)
+    last = riders[0]["created_at"] if riders else None
+    last_txt = last.strftime("%I:%M %p").lstrip("0").lower() if isinstance(last, datetime) and last.date() == date.today() else ""
+    st.markdown(earn_card(today["earned"], today["payments"], last_txt), unsafe_allow_html=True)
+
+    income = weekly_income(driver_id)
+    if not income:
         st.info("No payments received yet.")
-    else:
-        income["income"] = income["income"].astype(float)
-        income["label"] = week_label(income)
-        income["starts"] = week_date(income)
-        st.subheader("Weekly income (₦)")
-        bar(income, "label", "income", "Income (₦)", extra=["starts"])
+        st.stop()
+    pts, rides = weekly_points(income, "income")
+    this, prev = pts[-1][1], (pts[-2][1] if len(pts) > 1 else None)
+    # FORECAST (Person C): pass the predicted income as next_value= to show the hatched "Next" bar
+    st.markdown(total_card(this, f"this week · {rides[-1]} rides", bar_chart(pts)), unsafe_allow_html=True)
+    st.markdown(words_card(driver_summary_text(this, prev, busiest_hour(driver_id))), unsafe_allow_html=True)
+
+    st.markdown("#### Recent riders")
+    if riders:
+        st.markdown(
+            riders_list([
+                (r["full_name"], r["created_at"].strftime("%I:%M %p").lstrip("0").lower(), r["amount"])
+                for r in riders
+            ]),
+            unsafe_allow_html=True,
+        )
