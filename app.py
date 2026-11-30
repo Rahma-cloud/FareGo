@@ -122,6 +122,7 @@ else:
             pay_page,
             st.Page("pages/2_Receipts.py", title="Receipts", icon="🧾", url_path="Receipts"),
             st.Page("pages/3_Insights.py", title="Insights", icon="📊", url_path="Insights"),
+            st.Page("pages/6_Chat.py", title="Ask FareGo", icon="💬", url_path="Chat"),
         ])
         # Came from a QR scan: go straight to paying (once per scanned code).
         go_pay = st.session_state.pop("pending_pay", False)
@@ -138,6 +139,7 @@ else:
             home_page,
             st.Page("pages/5_Driver.py", title="Driver dashboard", icon="🚌", url_path="Driver"),
             st.Page("pages/3_Insights.py", title="Income insights", icon="📊", url_path="Insights"),
+            st.Page("pages/6_Chat.py", title="Ask FareGo", icon="💬", url_path="Chat"),
         ])
 
 nav.run()
