@@ -53,6 +53,11 @@ def announce_audio(text):
     return _chime_wav(), "audio/wav"
 
 
+def payment_sent_message(amount, driver_name):
+    first = (driver_name or "").split()[0] if driver_name else "the driver"
+    return f"Payment sent. {int(round(float(amount)))} naira to {first}."
+
+
 def payment_message(amount, payer_name):
     first = (payer_name or "").split()[0] if payer_name else "a student"
     return f"Payment received. {int(round(float(amount)))} naira from {first}."

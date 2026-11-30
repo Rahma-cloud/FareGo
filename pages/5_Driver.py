@@ -23,14 +23,9 @@ if "baseline_tx" not in st.session_state:
     st.session_state["baseline_tx"] = last[0]["last_id"]
     st.session_state["announced_tx"] = last[0]["last_id"]
 
-# Sound controls. Phones only allow sound after the driver taps something on
-# the page, so the driver turns this on once when they open the dashboard.
-sound_col, test_col = st.columns([2, 1])
-sound_col.toggle("Sound alerts: say each payment out loud", key="sound_on")
-if test_col.button("Test sound"):
-    data, fmt = announce_audio(payment_message(200, "Adeola"))
-    st.audio(data, format=fmt, autoplay=True)
-st.caption("Keep this page open with your screen on to hear payments.")
+# On by default. Logging in already counts as a tap, which is what phones need
+# before they allow sound, so the driver has nothing extra to switch on.
+st.toggle("🔊 Voice alerts", value=True, key="sound_on")
 
 
 @st.fragment(run_every=3)
@@ -91,4 +86,5 @@ with right:
         "Print this code and stick it on your bus. Students scan it with their "
         "phone camera, confirm with their PIN, and the payment appears above."
     )
-    st.caption(link)
+    if st.query_params.get("debug"):  # team only: open /Driver?debug=1 to see the link
+        st.caption(link)

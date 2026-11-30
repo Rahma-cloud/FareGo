@@ -1,9 +1,12 @@
 """Student: pay the shuttle driver whose QR code was scanned."""
+from datetime import datetime, timedelta, timezone
+
 import streamlit as st
 
 from lib.auth import require_login, verify_pin, user_name
 from lib.db import query, get_fare, create_payment
-from lib.style import page_header
+from lib.sound import announce_audio, payment_sent_message
+from lib.style import page_header, payment_card
 from lib.wallet import get_balance
 
 # Person C's duplicate check. Open lib/detection.py and make sure the function
@@ -24,7 +27,22 @@ if scanned:
 # 2. Must be logged in as a student
 user = require_login("student")
 
-# 3. Which driver?
+# 3. After paying: a big confirmation the student can show the driver
+last = st.session_state.get("last_payment")
+if last:
+    payment_card(last["amount"], last["driver"], last["bus"], last["time"], last["receipt"], last["balance"])
+    if last.get("flagged"):
+        st.caption("This payment was marked as a possible duplicate.")
+    if last.get("play"):  # say it out loud once, so the driver hears it too
+        last["play"] = False
+        data, fmt = announce_audio(payment_sent_message(last["amount"], last["driver"]))
+        st.audio(data, format=fmt, autoplay=True)
+    if st.button("Done", type="primary"):
+        st.session_state.pop("last_payment", None)
+        st.rerun()
+    st.stop()
+
+# 4. Which driver?
 driver_code = st.session_state.get("driver_code")
 if not driver_code:
     st.info("Scan the QR code on the shuttle to start.")
@@ -35,22 +53,22 @@ if not driver_rows:
     st.error("This QR code is not linked to a driver.")
     st.stop()
 driver_id = driver_rows[0]["id"]
-driver_name = user_name(driver_rows[0]["user_id"])
-if driver_rows[0].get("bus_number"):
-    driver_name = f"{driver_name} ({driver_rows[0]['bus_number']})"
+driver_plain = user_name(driver_rows[0]["user_id"])
+bus_number = driver_rows[0].get("bus_number")
+driver_label = f"{driver_plain} ({bus_number})" if bus_number else driver_plain
 
 fare = get_fare()
 balance = get_balance(user["user_id"])
 
-st.subheader(f"Driver: {driver_name}")
+st.subheader(f"Driver: {driver_label}")
 col1, col2 = st.columns(2)
 col1.metric("Fare", f"₦{fare:,.0f}")
 col2.metric("Your balance", f"₦{balance:,.0f}")
 
-# Result of the last payment (shown after the page reloads)
+# Problem message from the last attempt (shown after the page reloads)
 result = st.session_state.pop("pay_result", None)
 if result:
-    st.success(result)
+    st.error(result)
 
 if balance < fare:
     st.warning("Your balance is too low for this ride.")
@@ -64,9 +82,17 @@ def finish_payment(flagged):
     if tx_id is None:
         st.session_state["pay_result"] = "Payment failed: balance too low."
     else:
-        st.session_state["pay_result"] = (
-            f"Paid ₦{fare:,.0f} to {driver_name}. Receipt FG-{tx_id:06d}"
-        )
+        wat = timezone(timedelta(hours=1))  # Nigeria time, no clock changes
+        st.session_state["last_payment"] = {
+            "amount": fare,
+            "driver": driver_plain,
+            "bus": bus_number,
+            "time": datetime.now(wat).strftime("%d %b %Y, %I:%M %p"),
+            "receipt": f"FG-{tx_id:06d}",
+            "balance": get_balance(user["user_id"]),
+            "flagged": flagged,
+            "play": True,
+        }
     st.rerun()
 
 
