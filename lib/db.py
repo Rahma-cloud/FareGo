@@ -4,7 +4,7 @@ import streamlit as st
 try:
     import tomllib  # Python 3.11+
 except ModuleNotFoundError:
-    import tomli as tomllib  # older Python (installed from requirements.txt)
+    import tomli as tomllib  # type: ignore
 
 def _cfg():
     try:
@@ -20,6 +20,7 @@ def get_conn():
     return mysql.connector.connect(
         host=c["host"], port=c["port"], user=c["user"],
         password=c["password"], database=c["database"],
+        time_zone="+01:00",   # Nigeria time (WAT)
     )
 
 

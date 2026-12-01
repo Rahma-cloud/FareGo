@@ -43,7 +43,6 @@ def _speech_mp3(text):
             continue
     return None
 
-
 @st.cache_data(show_spinner=False, max_entries=100)
 def announce_audio(text):
     """Returns (audio bytes, mime type) for st.audio."""
