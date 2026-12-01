@@ -1,9 +1,10 @@
+import pandas as pd
 import streamlit as st
 from google import genai
 from google.genai import types
 
 from lib.auth import require_login
-from lib.forecast import monthly_income, next_month_forecast
+from lib.forecast import describe, forecast_months, month_labels, monthly_income
 from lib.insights import monthly_spending
 
 user = require_login()
@@ -16,38 +17,46 @@ if is_driver:
 else:
     rows, key, topic = monthly_spending(user["user_id"]), "spent", "transport spending"
 
-forecast = next_month_forecast(rows, key)
-if forecast is None:
-    st.info("Not enough complete months yet for a forecast.")
-else:
-    st.metric(f"Forecast {topic} next month", f"NGN {forecast:,.2f}")
+forecasts = forecast_months(rows, key, 6)
+labels = month_labels(6)
+description = describe(rows, key, user["role"], forecasts)
 
-lines = [f"{r['month']}: NGN {float(r[key]):.2f} over {r['rides']} rides" for r in rows]
-facts = "\n".join(lines) if lines else "No payments yet."
-forecast_text = f"NGN {forecast:.2f}" if forecast is not None else "not available yet"
+if forecasts:
+    st.metric(f"Forecast {topic} next month", f"NGN {forecasts[0]:,.2f}")
+    st.bar_chart(pd.DataFrame({"Forecast (NGN)": forecasts}, index=labels))
+st.subheader("In plain words")
+st.info(description)
+
+history_lines = [f"{r['month']}: NGN {float(r[key]):.2f} over {r['rides']} rides" for r in rows]
+facts = "\n".join(history_lines) if history_lines else "No payments yet."
+forecast_table = (
+    "\n".join(f"{m}: NGN {v:.2f}" for m, v in zip(labels, forecasts))
+    if forecasts
+    else "Not available yet (no completed month)."
+)
 
 SYSTEM = (
-    f"You are the FareGo assistant for a {user['role']} using FareGo, a shuttle payment app for students in Ilorin."
-    "Do not introduce yourself unless asked. Reply to greetings briefly and offer to help. "
-    f"Only discuss their {topic} in this app. Amounts are in naira. "
-    f"Their monthly history, newest first (the newest month may be unfinished):\n{facts}\n"
-    f"Forecast for next month, already calculated: {forecast_text}. "
-    "Use this forecast figure and do not calculate a different one. "
-    "Say it is an estimate, not a promise. Answer in plain, short sentences "
-    "and give simple, practical advice when asked."
+    "You are the FareGo assistant. FareGo is a shuttle payment app for students in Ilorin: "
+    "students scan a driver's QR code and pay from a wallet, and drivers receive instant payments. "
+    f"You are talking to a {user['role']}. "
+    "Be friendly and conversational. Introduce yourself briefly when greeted or asked who you are. "
+    "You can discuss their money habits, budgeting, saving, planning, how FareGo works, and other "
+    "everyday questions too. Give longer answers when the question needs it. "
+    f"Their monthly {topic} history, newest first (the newest month may be unfinished):\n{facts}\n"
+    f"Forecast for the next 6 months, already calculated:\n{forecast_table}\n"
+    "Use these forecast figures when asked about the future and never invent different ones. "
+    "For other periods, such as 3 months, add up the figures above. "
+    "If asked beyond 6 months, say the estimate gets less reliable and give a rough extension of the same trend. "
+    "Always say forecasts are estimates, not promises. "
+    "Never make up payments or figures about the user that are not listed above. "
+    "If there is no data, say so plainly. Do not give legal or investment advice."
 )
 
 
-def plain_answer():
-    if forecast is None:
-        return "I don't have enough complete months yet to forecast. Check again next month."
-    return f"Based on your last full months, about NGN {forecast:,.2f} next month. This is an estimate."
-
-
-def ask_gemini(question, history):
+def ask_gemini(question, chat_history):
     cfg = st.secrets["gemini"]
     client = genai.Client(api_key=cfg["api_key"])
-    transcript = "".join(f"{m['role']}: {m['text']}\n" for m in history[-6:])
+    transcript = "".join(f"{m['role']}: {m['text']}\n" for m in chat_history[-10:])
     reply = client.models.generate_content(
         model=cfg["model"],
         contents=f"{transcript}user: {question}",
@@ -57,19 +66,36 @@ def ask_gemini(question, history):
 
 
 chat = st.session_state.setdefault(f"chat_{user['user_id']}", [])
+if not chat:
+    if is_driver:
+        intro = (
+            "Hi! I'm the FareGo assistant. I can forecast your income for the coming months, "
+            "explain how your earnings are changing, and help you plan. What would you like to know?"
+        )
+    else:
+        intro = (
+            "Hi! I'm the FareGo assistant. I can forecast your transport spending, "
+            "explain your habits, and suggest ways to budget. What would you like to know?"
+        )
+    chat.append({"role": "assistant", "text": intro})
+
 for m in chat:
     with st.chat_message(m["role"]):
         st.write(m["text"])
 
-question = st.chat_input("Ask about next month...")
+question = st.chat_input("Ask me anything about your rides...")
 if question:
     with st.chat_message("user"):
         st.write(question)
+    reason = None
     try:
         answer = ask_gemini(question, chat)
-    except Exception:
-        answer = plain_answer()
+    except Exception as e:
+        answer = description
+        reason = f"{type(e).__name__}: {str(e)[:150]}"
     with st.chat_message("assistant"):
         st.write(answer)
+        if reason:
+            st.caption(f"The AI could not answer just now ({reason}), so this is the standard summary.")
     chat.append({"role": "user", "text": question})
     chat.append({"role": "assistant", "text": answer})
