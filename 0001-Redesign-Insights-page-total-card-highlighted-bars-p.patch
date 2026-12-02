@@ -1,0 +1,365 @@
+From db65d92b657906cf49ec8cd77fb45fa3863ed579 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 12:51:19 +0100
+Subject: [PATCH] Redesign Insights page: total card, highlighted bars,
+ plain-words summary, driver recent riders
+
+Forecast bar/card left as a marked hook for Person C (next_value= on bar_chart).
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CcMRkRTTJt2QLYQZQ5Ejmw
+---
+ lib/insights.py     |  38 +++++++++++
+ lib/insights_ui.py  | 124 ++++++++++++++++++++++++++++++++++++
+ pages/3_Insights.py | 149 ++++++++++++++++++++++++++------------------
+ 3 files changed, 251 insertions(+), 60 deletions(-)
+ create mode 100644 lib/insights_ui.py
+
+diff --git a/lib/insights.py b/lib/insights.py
+index 159f6c0..9336421 100644
+--- a/lib/insights.py
++++ b/lib/insights.py
+@@ -33,3 +33,41 @@ def weekly_income(driver_id):
+         "ORDER BY week_start DESC LIMIT 8",
+         (driver_id,),
+     )
++
++
++_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
++
++
++def busiest_weekdays(student_id, limit=2):
++    """Day names the student rides most, over the last 8 weeks (most rides first)."""
++    rows = query(
++        "SELECT WEEKDAY(created_at) AS wd, COUNT(*) AS n FROM transactions "
++        "WHERE payer_user_id = %s AND type = 'fare' "
++        "AND created_at >= DATE_SUB(NOW(), INTERVAL 8 WEEK) "
++        "GROUP BY WEEKDAY(created_at) ORDER BY n DESC, wd LIMIT %s",
++        (student_id, limit),
++    )
++    return [_DAYS[r["wd"]] for r in rows]
++
++
++def busiest_hour(driver_id):
++    """Hour of day (0-23) when this driver gets the most payments, last 8 weeks."""
++    rows = query(
++        "SELECT HOUR(created_at) AS h, COUNT(*) AS n FROM transactions "
++        "WHERE payee_driver_id = %s AND type = 'fare' "
++        "AND created_at >= DATE_SUB(NOW(), INTERVAL 8 WEEK) "
++        "GROUP BY HOUR(created_at) ORDER BY n DESC, h LIMIT 1",
++        (driver_id,),
++    )
++    return rows[0]["h"] if rows else None
++
++
++def recent_riders(driver_id, limit=3):
++    """Latest payments to this driver: payer name, amount, time, newest first."""
++    return query(
++        "SELECT u.full_name, t.amount, t.created_at FROM transactions t "
++        "JOIN users u ON u.id = t.payer_user_id "
++        "WHERE t.payee_driver_id = %s AND t.type = 'fare' "
++        "ORDER BY t.id DESC LIMIT %s",
++        (driver_id, limit),
++    )
+diff --git a/lib/insights_ui.py b/lib/insights_ui.py
+new file mode 100644
+index 0000000..65aa1f3
+--- /dev/null
++++ b/lib/insights_ui.py
+@@ -0,0 +1,124 @@
++"""Look of the Insights page: total card, bar chart, plain-words card, rider list.
++Pure functions that return HTML, so they can be tested without a database.
++Every piece of text that comes from a user is escaped."""
++import html
++
++import streamlit as st
++
++_CSS = """
++<style>
++.fgi-total { background:#FFFFFF; border:1px solid #D5E6DC; border-radius:18px; padding:18px 20px 14px 20px; margin:0.4rem 0 1rem 0; }
++.fgi-total-top { display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap; }
++.fgi-total-top b { font-size:2.2rem; color:#1B2A24; line-height:1.1; }
++.fgi-total-top span { color:#46594F; }
++.fgi-bars { display:flex; align-items:flex-end; gap:8px; height:190px; margin-top:12px; }
++.fgi-col { flex:1; min-width:0; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; height:100%; }
++.fgi-val { font-size:0.74rem; color:#1B2A24; margin-bottom:4px; white-space:nowrap; }
++.fgi-bar { width:100%; background:#8DB5A0; border-radius:8px 8px 4px 4px; min-height:4px; }
++.fgi-bar.now { background:#2F6B4A; }
++.fgi-bar.next { background:repeating-linear-gradient(135deg,#F4B400 0 7px,#FFF3C4 7px 14px); border:2px dashed #1B2A24; }
++.fgi-lab { font-size:0.74rem; color:#46594F; margin-top:6px; white-space:nowrap; }
++.fgi-words { background:#E3F0E8; border-radius:16px; padding:16px 20px; margin:0 0 1rem 0; }
++.fgi-words h5 { margin:0 0 8px 0; letter-spacing:0.08em; font-size:0.8rem; color:#0B6E4F; text-transform:uppercase; }
++.fgi-words p { margin:0; font-size:1.05rem; line-height:1.55; color:#1B2A24; }
++.fgi-earn { background:#2F6B4A; color:#FFFFFF; border-radius:18px; padding:18px 22px; margin:0.4rem 0 1rem 0;
++            display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; }
++.fgi-earn small { display:block; color:#E3F3EA; font-size:1rem; }
++.fgi-earn b { font-size:2.8rem; line-height:1.15; }
++.fgi-earn-r { text-align:right; color:#E3F3EA; }
++.fgi-riders { background:#FFFFFF; border:1px solid #D5E6DC; border-radius:16px; overflow:hidden; margin-bottom:1rem; }
++.fgi-rider { display:flex; justify-content:space-between; align-items:center; padding:12px 18px; border-top:1px solid #E6EFE9; }
++.fgi-rider:first-child { border-top:none; }
++.fgi-rider b { color:#1B2A24; display:block; }
++.fgi-rider small { color:#46594F; }
++.fgi-rider .amt { color:#0B6E4F; font-weight:800; font-size:1.1rem; }
++</style>
++"""
++
++
++def inject_css():
++    st.markdown(_CSS, unsafe_allow_html=True)
++
++
++def naira(x):
++    return f"₦{float(x):,.0f}"
++
++
++def bar_chart(points, next_value=None):
++    """points = [(label, value), ...] oldest first; the last one is highlighted.
++    next_value: pass a forecast number to add the hatched 'Next' bar
++    (the forecast feature calls this; leave it None and no Next bar shows)."""
++    esc = html.escape
++    items = [(str(l), float(v), "now" if i == len(points) - 1 else "") for i, (l, v) in enumerate(points)]
++    if next_value is not None:
++        items.append(("Next", float(next_value), "next"))
++    top = max([v for _, v, _ in items] + [1.0])
++    cols = "".join(
++        f'<div class="fgi-col"><div class="fgi-val">{naira(v)}</div>'
++        f'<div class="fgi-bar {cls}" style="height:{max(v / top * 150, 4):.0f}px"></div>'
++        f'<div class="fgi-lab">{esc(l)}</div></div>'
++        for l, v, cls in items
++    )
++    return f'<div class="fgi-bars">{cols}</div>'
++
++
++def total_card(total, caption, chart_html):
++    return (
++        f'<div class="fgi-total"><div class="fgi-total-top"><b>{naira(total)}</b>'
++        f"<span>{html.escape(caption)}</span></div>{chart_html}</div>"
++    )
++
++
++def words_card(text, title="Your week in plain words"):
++    return f'<div class="fgi-words"><h5>✦ {html.escape(title)}</h5><p>{html.escape(text)}</p></div>'
++
++
++def earn_card(total, rides, last_time):
++    last = f"Last: {html.escape(last_time)}" if last_time else "No rides yet"
++    return (
++        f'<div class="fgi-earn"><div><small>Earned today</small><b>{naira(total)}</b></div>'
++        f'<div class="fgi-earn-r">{int(rides)} rides<br>{last}</div></div>'
++    )
++
++
++def riders_list(rows):
++    """rows = [(name, receipt_or_time_text, amount), ...]"""
++    esc = html.escape
++    body = "".join(
++        f'<div class="fgi-rider"><div><b>{esc(n)}</b><small>{esc(s)}</small></div>'
++        f'<span class="amt">+{naira(a)}</span></div>'
++        for n, s, a in rows
++    )
++    return f'<div class="fgi-riders">{body}</div>'
++
++
++def _signed(diff):
++    return f"{naira(abs(diff))} {'more' if diff >= 0 else 'less'}"
++
++
++def student_summary(this_week, prev_week, rides, busiest, unit="week"):
++    text = f"You spent {naira(this_week)} on {int(rides)} ride{'s' if rides != 1 else ''}"
++    if prev_week is not None:
++        d = this_week - prev_week
++        text += f", {_signed(d)} than last {unit}." if d else f", the same as last {unit}."
++    else:
++        text += f" this {unit}."
++    if busiest:
++        text += f" {' and '.join(busiest)} are your busiest days."
++    return text
++
++
++def _hour(h):
++    return f"{(h % 12) or 12} {'am' if h < 12 else 'pm'}"
++
++
++def driver_summary_text(this_week, prev_week, peak_hour):
++    text = f"You earned {naira(this_week)} this week"
++    if prev_week is not None:
++        d = this_week - prev_week
++        text += f", {'up' if d >= 0 else 'down'} {naira(abs(d))} on last week."
++    else:
++        text += "."
++    if peak_hour is not None:
++        text += f" Most of your riders pay between {_hour(peak_hour)} and {_hour(peak_hour + 1)}."
++    return text
+diff --git a/pages/3_Insights.py b/pages/3_Insights.py
+index 6461797..5f60fc8 100644
+--- a/pages/3_Insights.py
++++ b/pages/3_Insights.py
+@@ -1,75 +1,104 @@
++"""Insights: weekly / monthly spending for students, weekly income for drivers."""
++from datetime import date, datetime, timedelta
++
++import pandas as pd
+ import streamlit as st
+ 
+ from lib.auth import require_login
++from lib.db import query
++from lib.insights import (
++    busiest_hour,
++    busiest_weekdays,
++    monthly_spending,
++    recent_riders,
++    weekly_income,
++    weekly_spending,
++)
++from lib.insights_ui import (
++    bar_chart,
++    driver_summary_text,
++    earn_card,
++    inject_css,
++    riders_list,
++    student_summary,
++    total_card,
++    words_card,
++)
+ from lib.style import page_header
+-from lib.db import query   
++from lib.wallet import driver_summary
+ 
+ page_header("Insights", "See where your money goes.", "📊")
+ user = require_login()
+-
+-import altair as alt
+-import pandas as pd
+-
+-from lib.insights import weekly_spending, monthly_spending, weekly_income
+-
+-
+-def week_label(df):
+-    # Data arrives newest-first, so the oldest week gets "Week 1"
+-    n = len(df)
+-    return pd.Series([f"Week {n - i}" for i in range(n)], index=df.index)
++inject_css()
+ 
+ 
+-def week_date(df):
+-    # 2026-11-23 -> "23 Nov 2026" (shown in the tooltip)
+-    return pd.to_datetime(df["week_start"]).dt.strftime("%d %b %Y")
++def weekly_points(rows, value):
++    """Rows come newest-first. Returns ([(label, value)] oldest-first, rides list),
++    always ending with the current week (0 if there were no rides yet)."""
++    monday = date.today() - timedelta(days=date.today().weekday())
++    by_week = {pd.to_datetime(r["week_start"]).date(): r for r in rows}
++    if monday not in by_week:
++        by_week[monday] = {"week_start": monday, "rides": 0, value: 0}
++    weeks = sorted(by_week)[-7:]
++    pts = [(w.strftime("%b %d"), float(by_week[w][value])) for w in weeks]
++    return pts, [int(by_week[w]["rides"]) for w in weeks]
+ 
+ 
+-def month_label(df):
+-    # "2026-11" -> "November 2026"
+-    return pd.to_datetime(df["month"] + "-01").dt.strftime("%B %Y")
+-
+-
+-def bar(df, label, value, title, extra=None):
+-    # Oldest on the left, newest on the right
+-    df = df.iloc[::-1]
+-    chart = alt.Chart(df).mark_bar().encode(
+-        x=alt.X(f"{label}:N", sort=None, title=None),
+-        y=alt.Y(f"{value}:Q", title=title),
+-        tooltip=[label, value, "rides"] + (extra or []),
+-    )
+-    st.altair_chart(chart)
+-
+-
+-user = st.session_state.get("user")
+-if user is None:
+-    st.warning("Log in on the Home page.")
+-    st.stop()
+-
+-st.title("My insights")
+-
+ if user["role"] == "student":
+-    weekly = pd.DataFrame(weekly_spending(user["id"]))
+-    monthly = pd.DataFrame(monthly_spending(user["id"]))
+-    if weekly.empty:
+-        st.info("No rides yet.")
++    view = st.segmented_control("View", ["Weekly", "Monthly"], default="Weekly", label_visibility="collapsed") \
++        if hasattr(st, "segmented_control") else st.radio("View", ["Weekly", "Monthly"], horizontal=True, label_visibility="collapsed")
++    view = view or "Weekly"
++    weekly = weekly_spending(user["id"])
++    if not weekly:
++        st.info("No rides yet. Pay your first shuttle fare and your insights will show up here.")
++        st.stop()
++
++    if view == "Weekly":
++        pts, rides = weekly_points(weekly, "spent")
++        this, prev = pts[-1][1], (pts[-2][1] if len(pts) > 1 else None)
++        # FORECAST (Person C): pass the predicted spend as next_value= to show the hatched "Next" bar
++        chart = bar_chart(pts)
++        st.markdown(total_card(this, f"this week · {rides[-1]} rides", chart), unsafe_allow_html=True)
++        st.markdown(
++            words_card(student_summary(this, prev, rides[-1], busiest_weekdays(user["id"]))),
++            unsafe_allow_html=True,
++        )
+     else:
+-        weekly["spent"] = weekly["spent"].astype(float)
+-        weekly["label"] = week_label(weekly)
+-        weekly["starts"] = week_date(weekly)
+-        monthly["spent"] = monthly["spent"].astype(float)
+-        monthly["label"] = month_label(monthly)
+-        st.subheader("Weekly transport spending (₦)")
+-        bar(weekly, "label", "spent", "Spent (₦)", extra=["starts"])
+-        st.subheader("Monthly transport spending (₦)")
+-        bar(monthly, "label", "spent", "Spent (₦)")
++        rows = list(reversed(monthly_spending(user["id"])))
++        pts = [(pd.to_datetime(r["month"] + "-01").strftime("%b"), float(r["spent"])) for r in rows]
++        this, prev = pts[-1][1], (pts[-2][1] if len(pts) > 1 else None)
++        st.markdown(
++            total_card(this, f"in {pts[-1][0]} · {int(rows[-1]['rides'])} rides", bar_chart(pts)),
++            unsafe_allow_html=True,
++        )
++        st.markdown(
++            words_card(student_summary(this, prev, rows[-1]["rides"], [], unit="month"), "Your month in plain words"),
++            unsafe_allow_html=True,
++        )
+ else:
+-    driver = query("SELECT id FROM drivers WHERE user_id = %s", (user["id"],))
+-    income = pd.DataFrame(weekly_income(driver[0]["id"])) if driver else pd.DataFrame()
+-    if income.empty:
++    driver_id = user["driver_id"]
++    today = driver_summary(driver_id)
++    riders = recent_riders(driver_id, 3)
++    last = riders[0]["created_at"] if riders else None
++    last_txt = last.strftime("%I:%M %p").lstrip("0").lower() if isinstance(last, datetime) and last.date() == date.today() else ""
++    st.markdown(earn_card(today["earned"], today["payments"], last_txt), unsafe_allow_html=True)
++
++    income = weekly_income(driver_id)
++    if not income:
+         st.info("No payments received yet.")
+-    else:
+-        income["income"] = income["income"].astype(float)
+-        income["label"] = week_label(income)
+-        income["starts"] = week_date(income)
+-        st.subheader("Weekly income (₦)")
+-        bar(income, "label", "income", "Income (₦)", extra=["starts"])
++        st.stop()
++    pts, rides = weekly_points(income, "income")
++    this, prev = pts[-1][1], (pts[-2][1] if len(pts) > 1 else None)
++    # FORECAST (Person C): pass the predicted income as next_value= to show the hatched "Next" bar
++    st.markdown(total_card(this, f"this week · {rides[-1]} rides", bar_chart(pts)), unsafe_allow_html=True)
++    st.markdown(words_card(driver_summary_text(this, prev, busiest_hour(driver_id))), unsafe_allow_html=True)
++
++    st.markdown("#### Recent riders")
++    if riders:
++        st.markdown(
++            riders_list([
++                (r["full_name"], r["created_at"].strftime("%I:%M %p").lstrip("0").lower(), r["amount"])
++                for r in riders
++            ]),
++            unsafe_allow_html=True,
++        )
+-- 
+2.43.0
+
