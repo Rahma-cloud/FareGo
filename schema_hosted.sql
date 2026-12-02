@@ -59,3 +59,13 @@ CREATE TABLE IF NOT EXISTS settings (
 
 -- Placeholder amount: change 200 to the real shuttle fare.
 INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('fare', '200');
+
+-- Keeps people signed in across refreshes and new tabs (the app also creates this by itself)
+CREATE TABLE IF NOT EXISTS sessions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  token_hash CHAR(64) NOT NULL UNIQUE,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

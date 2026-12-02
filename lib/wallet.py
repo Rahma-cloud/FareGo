@@ -1,6 +1,9 @@
 """Wallet balance, simulated top-up and transaction history (scan-to-pay)."""
 from lib.db import query, execute
 
+# Every new student account starts with this demo credit (no payment partner yet).
+DEMO_CREDIT = 5000
+
 
 def get_balance(user_id):
     rows = query("SELECT balance FROM wallets WHERE user_id = %s", (user_id,))

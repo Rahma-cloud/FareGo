@@ -6,7 +6,7 @@ import streamlit as st
 from lib.auth import require_login, verify_pin, user_name
 from lib.db import query, get_fare, create_payment
 from lib.sound import announce_audio, payment_sent_message
-from lib.style import page_header, payment_card
+from lib.style import page_header, pay_summary, payment_card
 from lib.wallet import get_balance
 
 # Person C's duplicate check. Open lib/detection.py and make sure the function
@@ -45,7 +45,13 @@ if last:
 # 4. Which driver?
 driver_code = st.session_state.get("driver_code")
 if not driver_code:
-    st.info("Scan the QR code on the shuttle to start.")
+    st.info("Scan the QR code on the shuttle with your phone camera to start.")
+    with st.form("bus_code_form"):
+        typed = st.text_input("Or type the bus code printed on the sticker", placeholder="DRV-0001")
+        go = st.form_submit_button("Continue")
+    if go and typed.strip():
+        st.session_state["driver_code"] = typed.strip().upper()
+        st.rerun()
     st.stop()
 
 driver_rows = query("SELECT * FROM drivers WHERE qr_code = %s", (driver_code,))
@@ -60,10 +66,8 @@ driver_label = f"{driver_plain} ({bus_number})" if bus_number else driver_plain
 fare = get_fare()
 balance = get_balance(user["user_id"])
 
-st.subheader(f"Driver: {driver_label}")
-col1, col2 = st.columns(2)
-col1.metric("Fare", f"₦{fare:,.0f}")
-col2.metric("Your balance", f"₦{balance:,.0f}")
+pay_summary(driver_plain, bus_number, fare)
+st.caption(f"Your balance: ₦{balance:,.0f}")
 
 # Problem message from the last attempt (shown after the page reloads)
 result = st.session_state.pop("pay_result", None)

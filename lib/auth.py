@@ -9,7 +9,9 @@ import secrets
 import bcrypt
 import streamlit as st
 
+from lib import session as sess
 from lib.db import execute, get_conn, query
+from lib.wallet import DEMO_CREDIT
 
 
 # ---------- hashing (bcrypt, same as seed.py) ----------
@@ -104,7 +106,10 @@ def create_account(full_name, email, password, pin, role, bus_number=None):
             (full_name, email, hash_secret(password), hash_secret(pin), role),
         )
         user_id = cur.lastrowid
-        cur.execute("INSERT INTO wallets (user_id, balance) VALUES (%s, 0)", (user_id,))
+        cur.execute(
+            "INSERT INTO wallets (user_id, balance) VALUES (%s, %s)",
+            (user_id, DEMO_CREDIT if role == "student" else 0),
+        )
         if role == "driver":
             while True:  # random QR code value that is not used yet
                 code = f"DRV-{secrets.token_hex(3).upper()}"
@@ -140,6 +145,10 @@ def reset_password(email, pin, new_password):
         "UPDATE users SET password_hash = %s WHERE id = %s",
         (hash_secret(new_password), rows[0]["id"]),
     )
+    try:
+        sess.end_all_sessions(rows[0]["id"])  # sign out everywhere after a reset
+    except Exception:
+        pass
     return True, None
 
 
@@ -171,6 +180,41 @@ def forgot_form():
         st.error(error)
 
 
+# ---------- staying signed in ----------
+def _sign_in(user):
+    """Remember this person on the server and (via sync_cookie) in their browser."""
+    st.session_state["user"] = user
+    st.session_state.pop("logged_out", None)
+    try:
+        st.session_state["session_token"] = sess.create_session(user["user_id"])
+    except Exception:
+        st.session_state.pop("session_token", None)  # still signed in for this visit
+
+
+def logout():
+    """Signs out on the server, clears the browser cookie, and goes to the welcome page."""
+    token = st.session_state.get("session_token") or sess.cookie_from_request()
+    try:
+        sess.end_session(token)
+    except Exception:
+        pass
+    for key in ("user", "session_token", "driver_code", "pending_pay", "scan_handled",
+                "last_payment", "dup_pending", "baseline_tx", "announced_tx",
+                "alert_audio", "sound_on"):
+        st.session_state.pop(key, None)
+    st.session_state["logged_out"] = True
+    st.session_state["cookie_checked"] = True  # do not sign back in automatically
+    st.rerun()
+
+
+def sync_cookie():
+    """Call once per run from app.py: keeps the browser cookie in step with the login."""
+    if st.session_state.get("user") and st.session_state.get("session_token"):
+        sess.run_html(sess.cookie_script(st.session_state["session_token"]))
+    elif st.session_state.get("logged_out"):
+        sess.run_html(sess.cookie_script(None))
+
+
 # ---------- Streamlit helpers ----------
 def signup_form():
     # The role choice sits outside the form so the bus-number box can appear
@@ -195,7 +239,7 @@ def signup_form():
         if error:
             st.error(error)
             return
-        st.session_state["user"] = authenticate(email.strip().lower(), password)
+        _sign_in(authenticate(email.strip().lower(), password))
         st.rerun()
 
 
@@ -210,7 +254,7 @@ def login_form():
         if submitted:
             user = authenticate(email.strip().lower(), password)
             if user:
-                st.session_state["user"] = user
+                _sign_in(user)
                 st.rerun()
             else:
                 st.error("Wrong email or password.")
@@ -237,6 +281,21 @@ def current_user():
     if user:
         user = _normalize(user)
         st.session_state["user"] = user
+    elif not st.session_state.get("cookie_checked"):
+        # A new page session (refresh, new tab, QR scan): look for the saved sign-in
+        st.session_state["cookie_checked"] = True
+        token = sess.cookie_from_request()
+        if token:
+            try:
+                row = sess.user_from_token(token)
+            except Exception:
+                row = None
+            if row:
+                user = _build_user(row)
+                st.session_state["user"] = user
+                st.session_state["session_token"] = token
+            else:
+                st.session_state["logged_out"] = True  # stale cookie: clear it
     return user or None
 
 
@@ -250,8 +309,7 @@ def require_login(role=None):
     with st.sidebar:
         st.write(f"Signed in as **{user['name']}** ({user['role']})")
         if st.button("Log out"):
-            st.session_state.pop("user", None)
-            st.rerun()
+            logout()
     if role and user["role"] != role:
         st.error(f"This page is for {role}s. You are signed in as a {user['role']}.")
         st.stop()
