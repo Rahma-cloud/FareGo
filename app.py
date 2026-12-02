@@ -1,20 +1,25 @@
 import streamlit as st
 
-from lib.auth import current_user, login_form, user_name
+from lib.auth import current_user, login_form, logout, sync_cookie, user_name
 from lib.db import get_fare, query
 from lib.style import page_header, steps
 from lib.wallet import get_balance, student_summary, driver_summary
 
 st.set_page_config(page_title="FareGo", page_icon="🚌")
 
-# A driver's QR code opens https://.../?driver=CODE. If the student is not signed in
-# yet, remember the code (and that they want to pay) so it survives sign up / log in.
+# A driver's QR code opens https://.../?driver=CODE. A returning student is signed in
+# automatically (saved sign-in) and goes straight to paying. Someone who is not signed
+# in yet keeps the code while they log in or sign up.
+user = current_user()  # also signs a returning person back in from their saved sign-in
 scanned = st.query_params.get("driver")
 if scanned:
     scanned = str(scanned)
     st.session_state["driver_code"] = scanned
-    if current_user() is None:
+    if user is None:
         st.session_state["pending_pay"] = True
+
+# Keeps the browser's saved sign-in in step with the login (sets or clears the cookie).
+sync_cookie()
 
 
 def scan_card():
@@ -32,14 +37,11 @@ def scan_card():
         fare = ""
     st.info(
         f"You are about to pay **{user_name(rows[0]['user_id'])}** (Bus {rows[0]['bus_number']}).{fare} "
-        "Sign in or create an account below, and you will go straight to payment."
+        "Log in to continue, and you will go straight to payment."
     )
 
 
-def landing():
-    """The only page a visitor sees before signing in."""
-    page_header("FareGo", "Cashless shuttle rides for students. Instant payments for drivers.")
-    scan_card()
+def about():
     st.markdown("### What is FareGo?")
     st.write(
         "FareGo lets students pay their shuttle driver from their phone by scanning a QR code. "
@@ -49,7 +51,7 @@ def landing():
     st.markdown("#### For students")
     steps([
         ("Sign up", "Create your free account"),
-        ("Top up", "Add money to your wallet"),
+        ("Get credit", "Your wallet holds your ride money"),
         ("Scan and pay", "Scan the QR code, confirm with your PIN"),
         ("Get a receipt", "Every ride is recorded for you"),
     ])
@@ -59,8 +61,22 @@ def landing():
         ("Get your QR", "Print it and stick it on your bus"),
         ("Get paid", "See and hear each payment instantly"),
     ])
-    st.divider()
-    login_form()
+
+
+def landing():
+    """The only page a visitor sees before signing in."""
+    if st.session_state.get("pending_pay") and st.session_state.get("driver_code"):
+        # Came from a bus QR code: log in first, the long story can wait.
+        page_header("FareGo", "Log in to pay your driver.")
+        scan_card()
+        login_form()
+        with st.expander("New to FareGo? See what it is about"):
+            about()
+    else:
+        page_header("FareGo", "Cashless shuttle rides for students. Instant payments for drivers.")
+        about()
+        st.divider()
+        login_form()
 
 
 def home():
@@ -78,9 +94,9 @@ def home():
 
         st.markdown("#### How it works")
         steps([
-            ("Top up", "Add money to your wallet"),
             ("Scan", "Scan the QR code on the shuttle"),
             ("Pay", "Confirm with your 4-digit PIN"),
+            ("Show", "Show the green screen to the driver"),
             ("Done", "Your receipt is created for you"),
         ])
     else:
@@ -104,8 +120,7 @@ def home():
         ])
 
     if st.button("Log out"):
-        st.session_state.pop("user", None)
-        st.rerun()
+        logout()
 
 
 # The menu is built from who is signed in: visitors get one page, nothing else.
@@ -118,8 +133,8 @@ else:
         pay_page = st.Page("pages/1_Pay.py", title="Pay", icon="🚌", url_path="Pay")
         nav = st.navigation([
             home_page,
-            st.Page("pages/4_Wallet.py", title="Wallet", icon="💳", url_path="Wallet"),
             pay_page,
+            st.Page("pages/4_Wallet.py", title="Wallet", icon="💳", url_path="Wallet"),
             st.Page("pages/2_Receipts.py", title="Receipts", icon="🧾", url_path="Receipts"),
             st.Page("pages/3_Insights.py", title="Insights", icon="📊", url_path="Insights"),
             st.Page("pages/6_Chat.py", title="Ask FareGo", icon="💬", url_path="Chat"),
@@ -139,7 +154,6 @@ else:
             home_page,
             st.Page("pages/5_Driver.py", title="Driver dashboard", icon="🚌", url_path="Driver"),
             st.Page("pages/3_Insights.py", title="Income insights", icon="📊", url_path="Insights"),
-            st.Page("pages/6_Chat.py", title="Ask FareGo", icon="💬", url_path="Chat"),
         ])
 
 nav.run()

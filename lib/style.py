@@ -52,6 +52,24 @@ div[data-testid="stMetric"] {
                   color: #0B6E4F; border-radius: 999px; font-weight: 800; font-size: 1.2rem; letter-spacing: 0.04em; }
 .fg-pay-note { margin-top: 12px; color: #E3F3EA; font-size: 1rem; }
 
+/* "you are paying" card at the top of the pay page */
+.fg-topay { background: #EAF4EE; border-left: 8px solid #F4B400; border-radius: 14px;
+            padding: 18px 20px; margin: 0.5rem 0 1rem 0; }
+.fg-topay-label { color: #46594F; font-size: 0.95rem; font-weight: 600; letter-spacing: 0.04em; }
+.fg-topay-name { color: #1B2A24; font-size: 1.6rem; font-weight: 800; line-height: 1.2; margin-top: 2px; }
+.fg-topay-bus { color: #46594F; font-size: 1.05rem; }
+.fg-topay-amount { color: #0B6E4F; font-size: 3rem; font-weight: 800; line-height: 1.15; margin-top: 6px; }
+
+/* the tiny frame that saves the sign-in cookie should take no room */
+div[data-testid="stElementContainer"]:has(iframe[height="1"]),
+div[data-testid="stElementContainer"]:has(iframe[height="0"]) {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+}
+
 /* buttons */
 div.stButton > button,
 div[data-testid="stFormSubmitButton"] > button,
@@ -144,6 +162,21 @@ def payment_card(amount, driver, bus, when, receipt, balance):
         f'<div class="fg-pay-line">{esc(str(when))}</div>'
         f'<div class="fg-pay-receipt">Receipt {esc(str(receipt))}</div>'
         f'<div class="fg-pay-note">Show this screen to the driver. Balance left: ₦{float(balance):,.0f}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def pay_summary(driver, bus, amount):
+    """The one thing a returning student should see: who, and how much."""
+    esc = html.escape
+    bus_part = f'<div class="fg-topay-bus">Bus {esc(str(bus))}</div>' if bus else ""
+    st.markdown(
+        '<div class="fg-topay">'
+        '<div class="fg-topay-label">YOU ARE PAYING</div>'
+        f'<div class="fg-topay-name">{esc(str(driver))}</div>'
+        f"{bus_part}"
+        f'<div class="fg-topay-amount">₦{float(amount):,.0f}</div>'
         "</div>",
         unsafe_allow_html=True,
     )
