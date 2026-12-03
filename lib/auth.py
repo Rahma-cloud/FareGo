@@ -9,8 +9,10 @@ import secrets
 import bcrypt
 import streamlit as st
 
+from lib import browser_store as store
 from lib import session as sess
 from lib.db import execute, get_conn, query
+from lib.style import page_header
 from lib.wallet import DEMO_CREDIT
 
 
@@ -182,20 +184,21 @@ def forgot_form():
 
 # ---------- staying signed in ----------
 def _sign_in(user):
-    """Remember this person on the server and (via sync_cookie) in their browser."""
+    """Remember this person on the server and (via sync_storage) in their browser."""
     st.session_state["user"] = user
     st.session_state.pop("logged_out", None)
     try:
         st.session_state["session_token"] = sess.create_session(user["user_id"])
-    except Exception:
-        st.session_state.pop("session_token", None)  # still signed in for this visit
+        st.session_state.pop("session_error", None)
+    except Exception as exc:  # still signed in for this visit, just not remembered
+        st.session_state.pop("session_token", None)
+        st.session_state["session_error"] = repr(exc)
 
 
 def logout():
-    """Signs out on the server, clears the browser cookie, and goes to the welcome page."""
-    token = st.session_state.get("session_token") or sess.cookie_from_request()
+    """Signs out on the server, clears the saved sign-in from the browser, and goes to the welcome page."""
     try:
-        sess.end_session(token)
+        sess.end_session(st.session_state.get("session_token"))
     except Exception:
         pass
     for key in ("user", "session_token", "driver_code", "pending_pay", "scan_handled",
@@ -203,16 +206,53 @@ def logout():
                 "alert_audio", "sound_on"):
         st.session_state.pop(key, None)
     st.session_state["logged_out"] = True
-    st.session_state["cookie_checked"] = True  # do not sign back in automatically
+    st.session_state["restore_checked"] = True  # do not sign back in automatically
     st.rerun()
 
 
-def sync_cookie():
-    """Call once per run from app.py: keeps the browser cookie in step with the login."""
-    if st.session_state.get("user") and st.session_state.get("session_token"):
-        sess.run_html(sess.cookie_script(st.session_state["session_token"]))
+def sync_storage():
+    """Call once per run from app.py: keeps the browser's saved token in step with the login."""
+    token = st.session_state.get("session_token")
+    if st.session_state.get("user") and token:
+        store.save_token(token)
     elif st.session_state.get("logged_out"):
-        sess.run_html(sess.cookie_script(None))
+        store.clear_token()
+
+
+def restore_login():
+    """Call first thing in app.py. A returning person is signed back in from the token
+    saved in their browser. While the browser has not answered yet, a short loading
+    screen is shown and the script stops (it runs again as soon as the browser replies)."""
+    if st.session_state.get("user") or st.session_state.get("restore_checked"):
+        return
+    if st.query_params.get("nosave"):  # escape hatch if the browser never answers
+        st.session_state["restore_checked"] = True
+        del st.query_params["nosave"]
+        return
+    token = store.read_token()
+    if token is None:
+        page_header("FareGo", "Checking your saved sign-in...")
+        params = {k: v for k, v in st.query_params.to_dict().items()}
+        params["nosave"] = "1"
+        from urllib.parse import urlencode
+        st.markdown(
+            f'<div class="fg-slow">Taking long? <a href="?{urlencode(params)}" target="_self">Tap here to continue</a></div>',
+            unsafe_allow_html=True,
+        )
+        st.stop()
+    st.session_state["restore_checked"] = True
+    if not token:
+        return
+    try:
+        row = sess.user_from_token(token)
+    except Exception as exc:
+        st.session_state["session_error"] = repr(exc)
+        row = None
+    if row:
+        st.session_state["user"] = _build_user(row)
+        st.session_state["session_token"] = token
+    else:
+        st.session_state["logged_out"] = True  # stale token: clear it from the browser
 
 
 # ---------- Streamlit helpers ----------
@@ -281,21 +321,6 @@ def current_user():
     if user:
         user = _normalize(user)
         st.session_state["user"] = user
-    elif not st.session_state.get("cookie_checked"):
-        # A new page session (refresh, new tab, QR scan): look for the saved sign-in
-        st.session_state["cookie_checked"] = True
-        token = sess.cookie_from_request()
-        if token:
-            try:
-                row = sess.user_from_token(token)
-            except Exception:
-                row = None
-            if row:
-                user = _build_user(row)
-                st.session_state["user"] = user
-                st.session_state["session_token"] = token
-            else:
-                st.session_state["logged_out"] = True  # stale cookie: clear it
     return user or None
 
 
