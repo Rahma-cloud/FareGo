@@ -2,10 +2,10 @@
 
 How it works:
 - After a login, the server creates a random token, stores only its hash in the
-  `sessions` table, and the browser keeps the token in a cookie.
+  `sessions` table, and the browser keeps the token (see lib/browser_store.py).
 - When a new page session starts (a refresh, or a QR scan opening a new tab), the
-  app reads that cookie, finds the matching row and signs the person back in.
-- Logging out deletes the row and clears the cookie.
+  app asks the browser for the token, finds the matching row and signs the person in.
+- Logging out deletes the row and clears the token from the browser.
 """
 import hashlib
 import secrets
@@ -76,39 +76,3 @@ def end_session(token):
 
 def end_all_sessions(user_id):
     execute("DELETE FROM sessions WHERE user_id = %s", (user_id,))
-
-
-def cookie_from_request():
-    """The token the browser sent, or None (also None on very old Streamlit)."""
-    try:
-        return st.context.cookies.get(COOKIE_NAME)
-    except Exception:
-        return None
-
-
-def cookie_script(token):
-    """A tiny page that sets (or, with token=None, clears) the cookie."""
-    value = token or ""
-    max_age = DAYS * 24 * 3600 if token else 0
-    return (
-        "<script>(function(){"
-        "var proto;"
-        "try{proto=window.parent.location.protocol;}catch(e){proto=location.protocol;}"
-        "var secure=(proto==='https:')?'; Secure':'';"
-        f"var c='{COOKIE_NAME}={value}; Max-Age={max_age}; Path=/; SameSite=Lax'+secure;"
-        "try{window.parent.document.cookie=c;}catch(e){}"
-        "try{document.cookie=c;}catch(e){}"
-        "})();</script>"
-    )
-
-
-def run_html(html):
-    """Runs a small HTML/JS snippet in a hidden frame."""
-    try:
-        if hasattr(st, "iframe"):
-            st.iframe(html, height=1)
-        else:
-            import streamlit.components.v1 as components
-            components.html(html, height=0)
-    except Exception:
-        pass

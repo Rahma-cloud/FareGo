@@ -45,13 +45,7 @@ if last:
 # 4. Which driver?
 driver_code = st.session_state.get("driver_code")
 if not driver_code:
-    st.info("Scan the QR code on the shuttle with your phone camera to start.")
-    with st.form("bus_code_form"):
-        typed = st.text_input("Or type the bus code printed on the sticker", placeholder="DRV-0001")
-        go = st.form_submit_button("Continue")
-    if go and typed.strip():
-        st.session_state["driver_code"] = typed.strip().upper()
-        st.rerun()
+    st.info("Scan the QR code on the shuttle with your phone camera to pay.")
     st.stop()
 
 driver_rows = query("SELECT * FROM drivers WHERE qr_code = %s", (driver_code,))
@@ -86,6 +80,7 @@ def finish_payment(flagged):
     if tx_id is None:
         st.session_state["pay_result"] = "Payment failed: balance too low."
     else:
+        st.session_state.pop("driver_code", None)  # next time, start again from "scan"
         wat = timezone(timedelta(hours=1))  # Nigeria time, no clock changes
         st.session_state["last_payment"] = {
             "amount": fare,

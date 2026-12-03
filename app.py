@@ -1,25 +1,28 @@
 import streamlit as st
 
-from lib.auth import current_user, login_form, logout, sync_cookie, user_name
+from lib.auth import current_user, login_form, logout, restore_login, sync_storage, user_name
 from lib.db import get_fare, query
 from lib.style import page_header, steps
 from lib.wallet import get_balance, student_summary, driver_summary
 
 st.set_page_config(page_title="FareGo", page_icon="🚌")
 
-# A driver's QR code opens https://.../?driver=CODE. A returning student is signed in
-# automatically (saved sign-in) and goes straight to paying. Someone who is not signed
-# in yet keeps the code while they log in or sign up.
-user = current_user()  # also signs a returning person back in from their saved sign-in
+# Signs a returning person back in from the sign-in saved in their browser.
+restore_login()
+user = current_user()
+
+# A driver's QR code opens https://.../?driver=CODE. Keep the code, then remove it from
+# the address so a refresh does not "scan" the same driver again.
 scanned = st.query_params.get("driver")
 if scanned:
     scanned = str(scanned)
     st.session_state["driver_code"] = scanned
     if user is None:
-        st.session_state["pending_pay"] = True
+        st.session_state["pending_pay"] = True  # pay as soon as they have logged in
+    st.query_params.clear()
 
-# Keeps the browser's saved sign-in in step with the login (sets or clears the cookie).
-sync_cookie()
+# Keeps the browser's saved sign-in in step with the login (saves or clears it).
+sync_storage()
 
 
 def scan_card():
@@ -63,6 +66,21 @@ def about():
     ])
 
 
+def debug_panel():
+    """Team only: open the site with ?debug=1 to see why a sign-in was or was not saved."""
+    if not st.query_params.get("debug"):
+        return
+    with st.expander("Debug (team only)"):
+        st.write({
+            "streamlit_version": st.__version__,
+            "signed_in": bool(st.session_state.get("user")),
+            "restore_checked": st.session_state.get("restore_checked"),
+            "session_token_set": bool(st.session_state.get("session_token")),
+            "session_error": st.session_state.get("session_error"),
+            "logged_out_flag": st.session_state.get("logged_out"),
+        })
+
+
 def landing():
     """The only page a visitor sees before signing in."""
     if st.session_state.get("pending_pay") and st.session_state.get("driver_code"):
@@ -77,6 +95,7 @@ def landing():
         about()
         st.divider()
         login_form()
+    debug_panel()
 
 
 def home():
@@ -121,6 +140,7 @@ def home():
 
     if st.button("Log out"):
         logout()
+    debug_panel()
 
 
 # The menu is built from who is signed in: visitors get one page, nothing else.
@@ -139,12 +159,8 @@ else:
             st.Page("pages/3_Insights.py", title="Insights", icon="📊", url_path="Insights"),
             st.Page("pages/6_Chat.py", title="Ask FareGo", icon="💬", url_path="Chat"),
         ])
-        # Came from a QR scan: go straight to paying (once per scanned code).
-        go_pay = st.session_state.pop("pending_pay", False)
-        if scanned and st.session_state.get("scan_handled") != scanned:
-            st.session_state["scan_handled"] = scanned
-            go_pay = True
-        if go_pay:
+        # Came from a QR scan: go straight to paying.
+        if scanned or st.session_state.pop("pending_pay", False):
             st.switch_page(pay_page)
     else:
         st.session_state.pop("pending_pay", None)

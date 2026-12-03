@@ -60,15 +60,21 @@ div[data-testid="stMetric"] {
 .fg-topay-bus { color: #46594F; font-size: 1.05rem; }
 .fg-topay-amount { color: #0B6E4F; font-size: 3rem; font-weight: 800; line-height: 1.15; margin-top: 6px; }
 
-/* the tiny frame that saves the sign-in cookie should take no room */
-div[data-testid="stElementContainer"]:has(iframe[height="1"]),
-div[data-testid="stElementContainer"]:has(iframe[height="0"]) {
+/* the invisible helper that remembers the sign-in should take no room */
+div[data-testid="stElementContainer"]:has(iframe[title*="farego_browser_store"]) {
     position: absolute;
-    left: -9999px;
+    top: 0;
+    left: 0;
     width: 1px;
     height: 1px;
     overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
 }
+
+/* "taking long?" link on the loading screen appears only after a few seconds */
+.fg-slow { opacity: 0; animation: fg-reveal 0s linear 5s forwards; color: #46594F; margin-top: 0.5rem; }
+@keyframes fg-reveal { to { opacity: 1; } }
 
 /* buttons */
 div.stButton > button,
