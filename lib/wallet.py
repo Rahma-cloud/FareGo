@@ -1,8 +1,27 @@
 """Wallet balance, simulated top-up and transaction history (scan-to-pay)."""
-from lib.db import query, execute
+import streamlit as st
+
+from lib.db import get_fare, query, execute
 
 # Every new student account starts with this demo credit (no payment partner yet).
 DEMO_CREDIT = 5000
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def cached_fare():
+    """The fare changes almost never, so ask the database at most once a minute."""
+    return get_fare()
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def driver_info(code):
+    """id, user_id, bus_number and full_name for a QR code, or None."""
+    rows = query(
+        "SELECT d.id, d.user_id, d.bus_number, u.full_name "
+        "FROM drivers d JOIN users u ON u.id = d.user_id WHERE d.qr_code = %s",
+        (code,),
+    )
+    return rows[0] if rows else None
 
 
 def get_balance(user_id):

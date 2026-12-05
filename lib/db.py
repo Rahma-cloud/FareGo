@@ -1,5 +1,6 @@
 import mysql.connector
 import streamlit as st
+from mysql.connector import pooling
 
 try:
     import tomllib  # Python 3.11+
@@ -15,15 +16,40 @@ def _cfg():
             return tomllib.load(f)["mysql"]
 
 
-def get_conn():
+def _connect_args():
     c = _cfg()
-    return mysql.connector.connect(
+    return dict(
         host=c["host"], port=c["port"], user=c["user"],
         password=c["password"], database=c["database"],
         time_zone="+01:00",   # Nigeria time (WAT)
     )
-
-
+ 
+ 
+@st.cache_resource(show_spinner=False)
+def _pool():
+    """A few connections kept open and reused, so each query does not pay for a new
+    login to the (far away) database."""
+    return pooling.MySQLConnectionPool(
+        pool_name="farego", pool_size=3, pool_reset_session=False, **_connect_args()
+    )
+ 
+ 
+def get_conn():
+    try:
+        return _pool().get_connection()   # reconnects by itself if the database dropped it
+    except Exception:
+        return mysql.connector.connect(**_connect_args())  # pool busy or unavailable
+ 
+ 
+def _release(conn):
+    """Ends any open transaction before the connection goes back to the pool."""
+    try:
+        conn.rollback()
+    except Exception:
+        pass
+    conn.close()
+ 
+ 
 def query(sql, params=None):
     conn = get_conn()
     try:
@@ -31,9 +57,9 @@ def query(sql, params=None):
         cur.execute(sql, params or ())
         return cur.fetchall()
     finally:
-        conn.close()
-
-
+        _release(conn)
+ 
+ 
 def execute(sql, params=None):
     conn = get_conn()
     try:
@@ -42,7 +68,7 @@ def execute(sql, params=None):
         conn.commit()
         return cur.lastrowid
     finally:
-        conn.close()
+        _release(conn)
 
 
 def get_fare():

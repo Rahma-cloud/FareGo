@@ -38,6 +38,7 @@ def ensure_table():
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """
         )
+        execute("DELETE FROM sessions WHERE expires_at < NOW()")  # tidy up old ones, once per start
     except Exception:
         pass  # the table may already exist, or the database user may not be allowed to create it
     return True
@@ -47,7 +48,6 @@ def create_session(user_id):
     """Returns a new random token for this person (the browser keeps it)."""
     ensure_table()
     token = secrets.token_urlsafe(32)
-    execute("DELETE FROM sessions WHERE expires_at < NOW()")  # tidy up old ones
     execute(
         f"INSERT INTO sessions (user_id, token_hash, expires_at) "
         f"VALUES (%s, %s, NOW() + INTERVAL {int(DAYS)} DAY)",
