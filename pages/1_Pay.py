@@ -3,11 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
-from lib.auth import require_login, verify_pin, user_name
-from lib.db import query, get_fare, create_payment
+from lib.auth import require_login, verify_pin
+from lib.db import create_payment
 from lib.sound import announce_audio, payment_sent_message
 from lib.style import page_header, pay_summary, payment_card
-from lib.wallet import get_balance
+from lib.wallet import cached_fare, driver_info, get_balance
 
 # Person C's duplicate check. Open lib/detection.py and make sure the function
 # name and the arguments below match it. Until then it never flags anything.
@@ -19,15 +19,10 @@ except ImportError:
 
 page_header("Pay your shuttle driver", "Scan, confirm with your PIN and ride.", "🚌")
 
-# 1. Remember which driver's QR code was scanned (so it survives the login step)
-scanned = st.query_params.get("driver")
-if scanned:
-    st.session_state["driver_code"] = str(scanned)
-
-# 2. Must be logged in as a student
+# 1. Must be logged in as a student (app.py already took care of any scanned QR code)
 user = require_login("student")
 
-# 3. After paying: a big confirmation the student can show the driver
+# 2. After paying: a big confirmation the student can show the driver
 last = st.session_state.get("last_payment")
 if last:
     payment_card(last["amount"], last["driver"], last["bus"], last["time"], last["receipt"], last["balance"])
@@ -42,22 +37,21 @@ if last:
         st.rerun()
     st.stop()
 
-# 4. Which driver?
+# 3. Which driver?
 driver_code = st.session_state.get("driver_code")
 if not driver_code:
     st.info("Scan the QR code on the shuttle with your phone camera to pay.")
     st.stop()
 
-driver_rows = query("SELECT * FROM drivers WHERE qr_code = %s", (driver_code,))
-if not driver_rows:
+info = driver_info(driver_code)
+if not info:
     st.error("This QR code is not linked to a driver.")
     st.stop()
-driver_id = driver_rows[0]["id"]
-driver_plain = user_name(driver_rows[0]["user_id"])
-bus_number = driver_rows[0].get("bus_number")
-driver_label = f"{driver_plain} ({bus_number})" if bus_number else driver_plain
+driver_id = info["id"]
+driver_plain = info["full_name"]
+bus_number = info["bus_number"]
 
-fare = get_fare()
+fare = cached_fare()
 balance = get_balance(user["user_id"])
 
 pay_summary(driver_plain, bus_number, fare)
@@ -88,7 +82,7 @@ def finish_payment(flagged):
             "bus": bus_number,
             "time": datetime.now(wat).strftime("%d %b %Y, %I:%M %p"),
             "receipt": f"FG-{tx_id:06d}",
-            "balance": get_balance(user["user_id"]),
+            "balance": balance - fare,
             "flagged": flagged,
             "play": True,
         }
@@ -101,12 +95,13 @@ with st.form("pay_form", clear_on_submit=True):
 
 if submitted:
     st.session_state["dup_pending"] = False
-    if not verify_pin(user["user_id"], pin):
-        st.error("Wrong PIN. Try again.")
-    elif check_duplicate(user["user_id"], driver_id, fare):
-        st.session_state["dup_pending"] = True
-    else:
-        finish_payment(False)
+    with st.spinner("Sending your payment..."):
+        if not verify_pin(user["user_id"], pin):
+            st.error("Wrong PIN. Try again.")
+        elif check_duplicate(user["user_id"], driver_id, fare):
+            st.session_state["dup_pending"] = True
+        else:
+            finish_payment(False)
 
 # Duplicate rule from the PRD: warn only, the student can still continue
 if st.session_state.get("dup_pending"):
@@ -116,7 +111,8 @@ if st.session_state.get("dup_pending"):
     )
     yes_col, no_col = st.columns(2)
     if yes_col.button("Yes, pay again"):
-        finish_payment(True)
+        with st.spinner("Sending your payment..."):
+            finish_payment(True)
     if no_col.button("Cancel"):
         st.session_state["dup_pending"] = False
         st.rerun()

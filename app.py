@@ -1,3 +1,5 @@
+import time
+
 import streamlit as st
 
 from lib.auth import current_user, login_form, logout, restore_login, sync_storage, user_name
@@ -16,10 +18,13 @@ user = current_user()
 scanned = st.query_params.get("driver")
 if scanned:
     scanned = str(scanned)
-    st.session_state["driver_code"] = scanned
-    if user is None:
-        st.session_state["pending_pay"] = True  # pay as soon as they have logged in
     st.query_params.clear()
+    if scanned == st.session_state.get("scan_handled"):
+        scanned = None  # the same scan again (the address was slow to clear): ignore it
+    else:
+        st.session_state["driver_code"] = scanned
+        if user is None:
+            st.session_state["pending_pay"] = True  # pay as soon as they have logged in
 
 # Keeps the browser's saved sign-in in step with the login (saves or clears it).
 sync_storage()
@@ -70,8 +75,15 @@ def debug_panel():
     """Team only: open the site with ?debug=1 to see why a sign-in was or was not saved."""
     if not st.query_params.get("debug"):
         return
+    started = time.perf_counter()
+    try:
+        query("SELECT 1")
+        db_ms = round((time.perf_counter() - started) * 1000)
+    except Exception as exc:
+        db_ms = repr(exc)
     with st.expander("Debug (team only)"):
         st.write({
+            "database_round_trip_ms": db_ms,
             "streamlit_version": st.__version__,
             "signed_in": bool(st.session_state.get("user")),
             "restore_checked": st.session_state.get("restore_checked"),
@@ -159,9 +171,13 @@ else:
             st.Page("pages/3_Insights.py", title="Insights", icon="📊", url_path="Insights"),
             st.Page("pages/6_Chat.py", title="Ask FareGo", icon="💬", url_path="Chat"),
         ])
-        # Came from a QR scan: go straight to paying.
+        # Came from a QR scan: go straight to paying, once per scan.
         if scanned or st.session_state.pop("pending_pay", False):
-            st.switch_page(pay_page)
+            st.session_state["scan_handled"] = st.session_state.get("driver_code")
+            try:
+                st.switch_page(pay_page, query_params={})
+            except TypeError:  # older Streamlit without the query_params option
+                st.switch_page(pay_page)
     else:
         st.session_state.pop("pending_pay", None)
         if scanned:
@@ -170,6 +186,7 @@ else:
             home_page,
             st.Page("pages/5_Driver.py", title="Driver dashboard", icon="🚌", url_path="Driver"),
             st.Page("pages/3_Insights.py", title="Income insights", icon="📊", url_path="Insights"),
+            st.Page("pages/6_Chat.py", title="Ask FareGo", icon="💬", url_path="Chat"),
         ])
 
 nav.run()

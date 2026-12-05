@@ -76,6 +76,12 @@ div[data-testid="stElementContainer"]:has(iframe[title*="farego_browser_store"])
 .fg-slow { opacity: 0; animation: fg-reveal 0s linear 5s forwards; color: #46594F; margin-top: 0.5rem; }
 @keyframes fg-reveal { to { opacity: 1; } }
 
+/* chat bubbles */
+div[data-testid="stChatMessage"] { border-radius: 14px; padding: 12px 16px; margin-bottom: 8px; border: 1px solid #D5E6DC; }
+div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
+    background: #EAF4EE; border-left: 5px solid #F4B400;
+}
+
 /* buttons */
 div.stButton > button,
 div[data-testid="stFormSubmitButton"] > button,
